@@ -1,0 +1,33 @@
+services:
+  db:
+    image: postgres:18
+    environment:
+      POSTGRES_USER: task_user
+      POSTGRES_DB: task_manager
+      POSTGRES_PASSWORD: ${TASK_DB_PASSWORD:?Set TASK_DB_PASSWORD first}
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - task_manager_pgdata:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U task_user -d task_manager"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  api:
+    build: .
+    image: task-manager-api
+    ports:
+      - "127.0.0.1:8000:8000"
+    environment:
+      TASK_DB_HOST: db
+      TASK_DB_NAME: task_manager
+      TASK_DB_PASSWORD: ${TASK_DB_PASSWORD:?Set TASK_DB_PASSWORD first}
+    depends_on:
+      db:
+        condition: service_healthy
+
+volumes:
+  task_manager_pgdata:
+    external: true

@@ -7,7 +7,7 @@ database_url = URL.create(
     "postgresql+psycopg",
     username="task_user",
     password=password,
-    host="127.0.0.1",
+    host=os.environ.get("TASK_DB_HOST", "127.0.0.1"),
     port=5432,
     database=os.environ.get("TASK_DB_NAME", "task_manager")
 )

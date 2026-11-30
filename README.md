@@ -4,7 +4,7 @@ I'm building this to get more comfortable writing Python and understanding what 
 
 You can create, list, find, complete and delete tasks. It has input validation, error responses, Alembic migrations and eight passing tests using a separate test database.
 
-Built with Python, FastAPI, Pydantic, SQLAlchemy and Psycopg. PostgreSQL runs in Docker; the API currently runs locally. Packaging the API in Docker is next.
+Built with Python, FastAPI, Pydantic, SQLAlchemy and Psycopg. The API and PostgreSQL now run together with Docker Compose.
 
 ## How it fits together
 
@@ -12,15 +12,9 @@ Built with Python, FastAPI, Pydantic, SQLAlchemy and Psycopg. PostgreSQL runs in
 
 Earlier learning scripts live in `practice/`. Run them from the project root as modules, for example `python -m practice.class_practice`. The database exercises change records when run. Start the API with `api:app`.
 
-## Run locally
+## Run with Docker Compose
 
-You'll need Docker and Python. I built and tested this with Python 3.14. Run these commands from the project folder.
-
-```bash
-python3 -m venv .venv
-source .venv/bin/activate
-python -m pip install -r requirements-dev.txt
-```
+You'll need Docker with Compose. Run these commands from the project folder. If you used the earlier setup, stop the standalone database with `docker stop task-manager-db` and stop any local Uvicorn process before starting Compose. They use the same ports.
 
 Set a local database password. In zsh, this prompts without displaying it:
 
@@ -29,32 +23,49 @@ read -rs 'TASK_DB_PASSWORD?Database password: '
 export TASK_DB_PASSWORD
 ```
 
-For a fresh database:
+Use the original password if you're reusing an existing database volume. For a new volume, choose a local development password.
 
 ```bash
-docker run -d --name task-manager-db \
-  -e POSTGRES_USER=task_user \
-  -e POSTGRES_PASSWORD="$TASK_DB_PASSWORD" \
-  -e POSTGRES_DB=task_manager \
-  -p 127.0.0.1:5432:5432 \
-  -v task_manager_pgdata:/var/lib/postgresql \
-  postgres:18
-
-docker exec task-manager-db pg_isready -U task_user -d task_manager
+docker volume create task_manager_pgdata
+docker compose up --build -d --wait
+docker compose exec api python -m alembic upgrade head
 ```
 
-Once PostgreSQL is accepting connections:
+The volume command creates storage if it doesn't exist and keeps it if it does. Compose reuses that external volume, waits for PostgreSQL's health check, and starts the API. Run the migration command to bring a fresh or already migration-managed database up to date.
+
+Check the services and try a request:
 
 ```bash
-python -m alembic upgrade head
-python -m uvicorn api:app --reload
+docker compose ps
+curl -i http://127.0.0.1:8000/tasks
 ```
 
 Open [localhost:8000/docs](http://127.0.0.1:8000/docs) to try the endpoints.
 
-If the container already exists, use `docker start task-manager-db` and the password used when it was first created. Keep `TASK_DB_PASSWORD` set in the terminal running the app or migrations. The named volume keeps the data across container replacement; deleting it removes that data.
+The API reaches PostgreSQL at `db:5432` on the Compose network. From your Mac, the API is at `127.0.0.1:8000` and PostgreSQL is at `127.0.0.1:5432`. The database volume is mounted at `/var/lib/postgresql` for PostgreSQL 18.
 
-The database name defaults to `task_manager` and can be changed with `TASK_DB_NAME`. The host, port and user are currently fixed in `database.py`. The migration commands above assume a fresh database or one already managed by these migrations.
+Stop the setup with `docker compose down`. The external volume stays in place, so the tasks remain when you start it again. Deleting the volume removes the database data. Keep `TASK_DB_PASSWORD` exported in the terminal where you run Compose.
+
+To rebuild after changing Python code, run `docker compose up --build -d`. The Dockerfile installs packages before copying the source so unchanged dependencies can use the build cache. `.dockerignore` excludes the local virtual environment, Git history, local `.env` files and caches.
+
+## Python development
+
+For local development and tests, you'll need Python. I built and tested this with Python 3.14.
+
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install -r requirements-dev.txt
+```
+
+To run the API locally with automatic reload while keeping PostgreSQL in Compose:
+
+```bash
+docker compose stop api
+python -m uvicorn api:app --reload
+```
+
+Keep the database running and `TASK_DB_PASSWORD` exported. `database.py` reads `TASK_DB_HOST` (default `127.0.0.1`) and `TASK_DB_NAME` (default `task_manager`). Compose sets the host to `db` inside the API container. The database user is `task_user` and the port is `5432`.
 
 ## Endpoints
 
@@ -78,16 +89,16 @@ Creation returns `201`. Empty titles return `400`, a missing title returns `422`
 
 ## Tests
 
-Create the test database once, then migrate it and run the suite:
+With the Compose database running, activate your virtual environment and install the development requirements above. Create the test database once, then migrate it and run the suite from your Mac:
 
 ```bash
-docker exec task-manager-db createdb -U task_user task_manager_test
+docker compose exec db createdb -U task_user task_manager_test
 TASK_DB_NAME=task_manager_test python -m alembic upgrade head
 TASK_DB_NAME=task_manager_test python -m pytest tests -v
 ```
 
 PostgreSQL needs to be running; Uvicorn doesn't. The tests check validation, CRUD and missing-task responses. A guard requires the test database name, and the cleanup fixture deletes its task rows before and after each database test.
 
-All eight tests pass. There's one remaining Starlette/AnyIO deprecation warning. Dependencies are listed in `requirements.txt` and `requirements-dev.txt`; direct versions are pinned, transitive versions aren't locked.
+All eight tests passed in the latest test run, with one Starlette/AnyIO deprecation warning. I also created a task through the API running in Docker, replaced the API container, and retrieved the same task successfully. Dependencies are listed in `requirements.txt` and `requirements-dev.txt`; direct versions are pinned, transitive versions aren't locked.
 
-Next: Docker packaging and Compose. Authentication, background jobs and AI/MCP features will come later.
+Next: user registration, login and task ownership.
